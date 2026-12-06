@@ -549,7 +549,7 @@ g_BRAND_PREMIUM_ESPLoadSettings()
 do
     local licenseScope
 local MasterLicenseConfig = {
-    url = 'https://shayanowner.vippanels.site/connect', game = 'PUBG',
+    url = 'https://shayanowner.vippanels.site', game = 'PUBG',
     timeout = 10, clockSkew = 120, expiryPath = nil,
     manualExpiry = "2026-12-31 23:59:59", tamperTolerance = 5,
     secret = 'Vm8Lk7Uj2JmsjCPVPVjrLa7zgfx3uz9E',
