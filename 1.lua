@@ -7292,17 +7292,33 @@ pcall(function()
 -- ========================================================================
 -- ⚡ EGG ESP AOUT+MEAN
 -- ========================================================================
+
+-- ============================================================
+-- LUCKY EGG ESP (fixed discovery + draw)
+-- ============================================================
 local LUCKY_EGG_IDS = {
     [2230001] = { name = "Lv.1 Lucky Egg", color = { R = 150, G = 255, B = 150, A = 255 } },
     [2230002] = { name = "Lv.2 Lucky Egg", color = { R = 100, G = 200, B = 255, A = 255 } },
     [2230003] = { name = "Lv.3 Lucky Egg", color = { R = 200, G = 150, B = 255, A = 255 } },
     [2230004] = { name = "Lv.4 Lucky Egg", color = { R = 255, G = 215, B =  50, A = 255 } },
 }
-_G.LUCKY_EGG_TIMER   = nil
-_G.LUCKY_EGG_COUNT   = { total = 0, picked = 0 }
+_G.LUCKY_EGG_TIMER = nil
+_G.LUCKY_EGG_COUNT = { total = 0, picked = 0 }
+_G.LUCKY_EGG_MARKS = _G.LUCKY_EGG_MARKS or {}
+
+local function BRAND_EggGetWorld()
+    local world = nil
+    pcall(function()
+        if slua_GameFrontendHUD and slua_GameFrontendHUD.GetWorld then
+            world = slua_GameFrontendHUD:GetWorld()
+        end
+    end)
+    if not world then pcall(function() world = slua.getWorld() end) end
+    return world
+end
 
 local function GetPickupItemID(pickup)
-    if not slua.isValid(pickup) then return nil end
+    if not pickup then return nil end
     local id = nil
     pcall(function() id = pickup.ItemID end)
     if not id then pcall(function() id = pickup.ItemId end) end
@@ -7313,51 +7329,106 @@ local function GetPickupItemID(pickup)
         pcall(function() id = pickup.PickUpData.ItemID end)
         pcall(function() id = pickup.PickUpData.ItemId end)
     end
+    if not id then pcall(function()
+        local def = pickup.DefineID or pickup.ItemDefineID
+        if def then id = def.TypeSpecificID or def.TypeSpecificId end
+    end) end
     return tonumber(id)
 end
 
 local function CollectLuckyEggActors()
-    local result = {}
-    pcall(function()
-        local world = slua.getWorld()
-        local GS = import("GameplayStatics")
-        if not (GS and GS.GetAllActorsOfClass and world) then return end
-        local classCandidates = {
-            "PickUpWrapperActor", "PickupWrapperActor", "BP_PickUpWrapperActor_C",
-            "PickUpWrapperActor_C", "PickupActor", "PickupBaseActor",
-        }
-        for _, cls in ipairs(classCandidates) do
-            local ok, Class = pcall(import, cls)
-            if ok and Class then
-                local out = {}
-                pcall(function() GS.GetAllActorsOfClass(world, Class, out) end)
-                if out and #out > 0 then
-                    for _, a in ipairs(out) do
-                        local id = GetPickupItemID(a)
-                        if id and LUCKY_EGG_IDS[id] then
-                            table.insert(result, { actor = a, id = id })
+    local result, seen = {}, {}
+    local world = BRAND_EggGetWorld()
+    if not world then return result end
+    local GS = nil
+    pcall(function() GS = import("GameplayStatics") end)
+    if not GS then return result end
+
+    local classPaths = {
+        "/Script/ShadowTrackerExtra.PickUpWrapperActor",
+        "/Script/ShadowTrackerExtra.PickupWrapperActor",
+        "/Script/ShadowTrackerExtra.PickUpListWrapperActor",
+        "/Game/BluePrints/Core/BP_PickUpWrapperActor.BP_PickUpWrapperActor_C",
+        "PickUpWrapperActor",
+        "PickupWrapperActor",
+        "BP_PickUpWrapperActor_C",
+        "PickUpWrapperActor_C",
+    }
+    for _, cls in ipairs(classPaths) do
+        local ok, Class = pcall(import, cls)
+        if ok and Class then
+            local out = {}
+            local ok2 = pcall(function() GS.GetAllActorsOfClass(world, Class, out) end)
+            if ok2 and out then
+                local n = 0
+                pcall(function() n = out.Num and out:Num() or #out end)
+                if n and n > 0 then
+                    for i = 0, n - 1 do
+                        local a = nil
+                        pcall(function() a = out:Get(i) end)
+                        if not a then pcall(function() a = out[i+1] end) end
+                        if a and slua.isValid(a) then
+                            local id = GetPickupItemID(a)
+                            if id and LUCKY_EGG_IDS[id] then
+                                local key = tostring(a)
+                                if not seen[key] then
+                                    seen[key] = true
+                                    result[#result+1] = { actor = a, id = id }
+                                end
+                            end
                         end
                     end
                 end
             end
         end
-    end)
+    end
     return result
+end
+
+local function BRAND_DrawEggLabel(text, actor, color)
+    local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
+    if not slua.isValid(pc) then return end
+    local hud = nil
+    pcall(function() hud = pc:GetHUD() end)
+    if hud and hud.AddDebugText then
+        pcall(function()
+            hud:AddDebugText(text, actor, 0.6,
+                { X = 0, Y = 0, Z = 40 },
+                { X = 0, Y = 0, Z = 40 },
+                color, true, false, true, nil, 1.0, true)
+        end)
+        return
+    end
+    -- fallback: map mark near egg
+    pcall(function()
+        local tools = require("GameLua.Mod.BaseMod.Common.InGameMarkTools")
+        if tools and tools.ClientAddMapMark and actor.K2_GetActorLocation then
+            local pos = actor:K2_GetActorLocation()
+            if pos then tools.ClientAddMapMark(1, pos, 1) end
+        end
+    end)
 end
 
 function _G.LuckyEggLoop()
     if _G._MOD_EXPIRED then return end
-    local espOn    = (_G.MemoryConfig and _G.MemoryConfig.LuckyEggESP) or (_G.AK_GetVal and _G.AK_GetVal("LUCKY_EGG_ESP") == 1)
-    local pickOn   = (_G.MemoryConfig and _G.MemoryConfig.LuckyEggPickup) or (_G.AK_GetVal and _G.AK_GetVal("LUCKY_EGG_PICKUP") == 1)
+    local espOn = _G.MemoryConfig and _G.MemoryConfig.LuckyEggESP
+    local pickOn = _G.MemoryConfig and _G.MemoryConfig.LuckyEggPickup
     if not espOn and not pickOn then return end
 
-    local player = GameplayData and GameplayData.GetPlayerCharacter()
+    local player = nil
+    pcall(function()
+        local GD = require("GameLua.GameCore.Data.GameplayData")
+        player = GD.GetPlayerCharacter and GD.GetPlayerCharacter()
+    end)
+    if not slua.isValid(player) then
+        pcall(function()
+            local pc = slua_GameFrontendHUD:GetPlayerController()
+            if pc then player = pc:GetPlayerCharacterSafety() end
+        end)
+    end
     if not slua.isValid(player) then return end
-    local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
-    if not slua.isValid(pc) then return end
-    local hud = pc:GetHUD()
-    if not slua.isValid(hud) then return end
-    local myPos = player:K2_GetActorLocation()
+    local myPos = nil
+    pcall(function() myPos = player:K2_GetActorLocation() end)
     if not myPos then return end
 
     local eggs = CollectLuckyEggActors()
@@ -7366,31 +7437,24 @@ function _G.LuckyEggLoop()
     for _, entry in ipairs(eggs) do
         local egg = entry.actor
         local eggData = LUCKY_EGG_IDS[entry.id]
-        if slua.isValid(egg) then
-            local pos = egg:K2_GetActorLocation()
+        if slua.isValid(egg) and eggData then
+            local pos = nil
+            pcall(function() pos = egg:K2_GetActorLocation() end)
             if pos then
                 local dx, dy, dz = pos.X - myPos.X, pos.Y - myPos.Y, pos.Z - myPos.Z
                 local distM = math.sqrt(dx*dx + dy*dy + dz*dz) / 100.0
-
                 if espOn then
-                    local text = string.format("%s  [%dm]", eggData.name, math.floor(distM))
-                    hud:AddDebugText(text, egg, 1.0,
-                        { X = 0, Y = 0, Z = 30 },
-                        { X = 0, Y = 0, Z = 30 },
-                        eggData.color, true, false, true, nil, 1.0, true)
+                    local text = string.format("%s [%dm]", eggData.name, math.floor(distM))
+                    BRAND_DrawEggLabel(text, egg, eggData.color)
                 end
-
-                if pickOn and distM <= 8.0 then
+                if pickOn and distM <= 10.0 then
                     pcall(function()
-                        if egg.OnPickup then
-                            egg:OnPickup(player, 0)
-                        elseif egg.PickupItem then
-                            egg:PickupItem(player)
-                        elseif egg.OnInteract then
-                            egg:OnInteract(player)
+                        if egg.OnPickup then egg:OnPickup(player, 0)
+                        elseif egg.PickupItem then egg:PickupItem(player)
+                        elseif egg.OnInteract then egg:OnInteract(player)
                         end
                     end)
-                    _G.LUCKY_EGG_COUNT.picked = _G.LUCKY_EGG_COUNT.picked + 1
+                    _G.LUCKY_EGG_COUNT.picked = (_G.LUCKY_EGG_COUNT.picked or 0) + 1
                 end
             end
         end
@@ -7400,31 +7464,37 @@ end
 function _G.StartLuckyEgg()
     if _G.LUCKY_EGG_TIMER then
         pcall(function()
-            if _G.Game then _G.Game:RemoveGameTimer(_G.LUCKY_EGG_TIMER) end
+            local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
+            if pc and pc.RemoveGameTimer then pc:RemoveGameTimer(_G.LUCKY_EGG_TIMER) end
         end)
         _G.LUCKY_EGG_TIMER = nil
     end
-    if not ((_G.MemoryConfig and (_G.MemoryConfig.LuckyEggESP or _G.MemoryConfig.LuckyEggPickup)) or (_G.AK_GetVal and (_G.AK_GetVal("LUCKY_EGG_ESP")==1 or _G.AK_GetVal("LUCKY_EGG_PICKUP")==1))) then
+    if not (_G.MemoryConfig and (_G.MemoryConfig.LuckyEggESP or _G.MemoryConfig.LuckyEggPickup)) then
         return false
     end
     local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
     if slua.isValid(pc) and pc.AddGameTimer then
-        _G.LUCKY_EGG_TIMER = pc:AddGameTimer(0.5, true, function()
-            pcall(_G.LuckyEggLoop)
-        end)
-        print("[LUCKY EGG] ✅ System started (items: 2230001-2230004)")
+        _G.LUCKY_EGG_TIMER = pc:AddGameTimer(0.4, true, function() pcall(_G.LuckyEggLoop) end)
+        print("[BRAND] Lucky Egg started")
         return true
     end
-    return false
+    pcall(function()
+        local t = require("common.time_ticker")
+        if t and t.AddTimerLoop then
+            _G.LUCKY_EGG_TIMER = t.AddTimerLoop(0, function() pcall(_G.LuckyEggLoop) end, -1, 0.4)
+        end
+    end)
+    return _G.LUCKY_EGG_TIMER ~= nil
 end
 
 function _G.StopLuckyEgg()
     if _G.LUCKY_EGG_TIMER then
         pcall(function()
-            if _G.Game then _G.Game:RemoveGameTimer(_G.LUCKY_EGG_TIMER) end
+            local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
+            if pc and pc.RemoveGameTimer then pc:RemoveGameTimer(_G.LUCKY_EGG_TIMER) end
         end)
         _G.LUCKY_EGG_TIMER = nil
-        print("[LUCKY EGG] Stopped")
+        print("[BRAND] Lucky Egg stopped")
     end
 end
 
@@ -7434,135 +7504,13 @@ pcall(function()
         local tries = 0
         ticker.AddTimerLoop(0, function()
             tries = tries + 1
-            if tries > 30 then return end
-            if _G.StartLuckyEgg() then return end
+            if tries > 40 then return end
+            if _G.MemoryConfig and (_G.MemoryConfig.LuckyEggESP or _G.MemoryConfig.LuckyEggPickup) then
+                if _G.StartLuckyEgg() then return end
+            end
         end, -1, 1.0)
     end
 end)
-
--- ========================================================================
---------Join us for more https://t.me/BRAND_HACKS---------@BRAND_HACKS ---------
-
-end)
-
-pcall(function()
-local BRAND_ZoneMath = {}
-local ATTC_slua = rawget(_G, "slua")
-
-local function ATTC_Valid(obj)
-  if not obj then return false end
-  if ATTC_slua and ATTC_slua.isValid then
-    local ok, valid = pcall(ATTC_slua.isValid, obj)
-    return ok and valid
-  end
-  return true
-end
-
-function BRAND_ZoneMath.GetCircleMgr()
-  local CircleMgr = nil
-
-  pcall(function()
-    if CGameMode
-      and ATTC_Valid(CGameMode)
-      and CGameMode.CircleMgr
-      and ATTC_Valid(CGameMode.CircleMgr) then
-      CircleMgr = CGameMode.CircleMgr
-    end
-  end)
-
-  if not CircleMgr then
-    pcall(function()
-      local GameplayStatics = import("GameplayStatics")
-      local FrontendHUD = import("game_frontend_hud")
-      local World = FrontendHUD:GetWorld()
-
-      if not ATTC_Valid(World) then return end
-
-      local GameMode = GameplayStatics.GetGameMode(World)
-      if not ATTC_Valid(GameMode) then return end
-
-      if GameMode.CircleMgr and ATTC_Valid(GameMode.CircleMgr) then
-        CircleMgr = GameMode.CircleMgr
-        return
-      end
-
-      local CircleMgrClass =
-        import("/Script/ShadowTrackerExtra.CircleMgrComponent")
-
-      if CircleMgrClass then
-        local Component = GameMode:GetComponentByClass(CircleMgrClass)
-        if ATTC_Valid(Component) then
-          CircleMgr = Component
-        end
-      end
-    end)
-  end
-
-  return CircleMgr
-end
-
-function BRAND_ZoneMath.GetFutureWhiteCircles()
-  local CircleMgr = BRAND_ZoneMath.GetCircleMgr()
-
-  if not CircleMgr then
-    print("[BRAND Zone] ERROR: CircleMgr not found")
-    return {}
-  end
-
-  local Results = {}
-
-  pcall(function()
-    local CurrentIndex = CircleMgr:GetCurrentCircleIndex()
-    local TotalPhases = 0
-
-    if CircleMgr.CircleConfigs then
-      local N = CircleMgr.CircleConfigs:Num()
-      if N then TotalPhases = N end
-    end
-
-    if CurrentIndex == nil then
-      CurrentIndex = -1
-    end
-
-    for Phase = CurrentIndex + 1, TotalPhases - 1 do
-      pcall(function()
-        CircleMgr:PreCalculateCircle(Phase)
-        local W = CircleMgr:GetWhiteCircle(Phase)
-
-        if W
-          and tonumber(W.X)
-          and tonumber(W.Y)
-          and tonumber(W.Z)
-          and W.Z > 0 then
-
-          Results[#Results + 1] = {
-            X = W.X,
-            Y = W.Y,
-            R = W.Z,
-            Phase = Phase
-          }
-
-          print(string.format(
-            "[BRAND Zone] White Circle | Phase=%d | X=%.0f Y=%.0f R=%.0f",
-            Phase, W.X, W.Y, W.Z
-          ))
-        end
-      end)
-    end
-  end)
-
-  return Results
-end
-
-function BRAND_ZoneMath.GetFinalZone()
-  local Circles = BRAND_ZoneMath.GetFutureWhiteCircles()
-  if #Circles > 0 then
-    return Circles[#Circles]
-  end
-  return nil
-end
-
-
 
 -- ============================================================
 -- BRAND ZONE PREDICT (button-driven)
@@ -7600,11 +7548,45 @@ function _G.BRAND_RefreshZones()
     return #_G.BRAND_ZoneMarks > 0
 end
 
+_G.BRAND_ZONE_TIMER = _G.BRAND_ZONE_TIMER or nil
+
+local function BRAND_StopZoneTimer()
+    if _G.BRAND_ZONE_TIMER then
+        pcall(function()
+            local t = package.loaded["common.time_ticker"] or require("common.time_ticker")
+            if t and t.RemoveTimer then t.RemoveTimer(_G.BRAND_ZONE_TIMER) end
+        end)
+        _G.BRAND_ZONE_TIMER = nil
+    end
+end
+
+local function BRAND_StartZoneTimer()
+    BRAND_StopZoneTimer()
+    pcall(function()
+        local t = package.loaded["common.time_ticker"] or require("common.time_ticker")
+        if t and t.AddTimerLoop then
+            _G.BRAND_ZONE_TIMER = t.AddTimerLoop(0, function()
+                if not (_G.MemoryConfig and _G.MemoryConfig.ZonePredict) then return end
+                pcall(_G.BRAND_RefreshZones)
+            end, -1, 3.0)
+        elseif t and t.AddTimerOnce then
+            local function tick()
+                if not (_G.MemoryConfig and _G.MemoryConfig.ZonePredict) then return end
+                pcall(_G.BRAND_RefreshZones)
+                t.AddTimerOnce(3.0, tick)
+            end
+            t.AddTimerOnce(1.0, tick)
+        end
+    end)
+end
+
 function _G.SetZonePredict(enabled)
     _G.MemoryConfig.ZonePredict = enabled and true or false
     if _G.MemoryConfig.ZonePredict then
         pcall(_G.BRAND_RefreshZones)
+        BRAND_StartZoneTimer()
     else
+        BRAND_StopZoneTimer()
         BRAND_HideZones()
     end
 end
@@ -7622,7 +7604,7 @@ local function BRAND_LoadSkinsPack()
     if _G.__BRAND_SKINS_LOADED then return true end
     local src = [========[
 --------Join us for more https://t.me/BRAND_HACKS---------@BRAND_HACKS ---------
-_G.LobbyCosmeticEnabled = false
+_G.LobbyCosmeticEnabled = (_G.MemoryConfig and _G.MemoryConfig.SkinHack) and true or false
 _G.killCountInfo = _G.killCountInfo or {}
 _G.lastFileContent = ""
 _G.isFileWatcherActive = false
@@ -10014,21 +9996,21 @@ local Lobby_Main_Wifi_UIBP = require("client.slua.umg.lobby.Main.Lobby_Main_Wifi
 local o_UpdateQuality = Lobby_Main_Wifi_UIBP.__inner_impl.UpdateQuality
 Lobby_Main_Wifi_UIBP.__inner_impl.UpdateQuality = function(self)
     self.UIRoot.WidgetSwitcher_Quality:SetActiveWidgetIndex(0)
-    self.UIRoot.TextBlock_High:SetText("BRAND V3")
+    self.UIRoot.TextBlock_High:SetText("SRC HUB")
     self.UIRoot.TextBlock_High:SetColorAndOpacity(FSlateColor(FLinearColor(1, 0.85, 0.8, 1)))
 end
 
 local InGameUITools
 local o_UpdateArtQualityUI = IngamePhoneStateUI.__inner_impl.UpdateArtQualityUI
 IngamePhoneStateUI.__inner_impl.UpdateArtQualityUI = function(self, _, _)
-    self.UIRoot.TextBlock_quality:SetText("BRAND V3")
+    self.UIRoot.TextBlock_quality:SetText("SRC HUB")
     pcall(function()
         if not InGameUITools then
             InGameUITools = require("GameLua.Mod.BaseMod.Common.UI.InGameUITools")
         end
         local Main = InGameUITools.GetMainControlBaseUI()
         if Main then
-            Main.TextBlock_BID:SetText("This File Made By BRAND_HACKS")
+            Main.TextBlock_BID:SetText("This File Made By XThrlen")
             Main.TextBlock_BID:SetColorAndOpacity(FSlateColor(FLinearColor(1, 0.75, 0.8, 1)))
             Main.TextBlock_Hour:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed)
         end
@@ -10969,9 +10951,19 @@ end
 function _G.SetSkinHack(enabled)
     enabled = enabled and true or false
     _G.MemoryConfig.SkinHack = enabled
-    _G.LobbyCosmeticEnabled = enabled
     if enabled then
         pcall(BRAND_LoadSkinsPack)
+        -- pack script forces false; re-enable after load for in-match apply
+        _G.LobbyCosmeticEnabled = true
+        pcall(function()
+            local t = package.loaded["common.time_ticker"] or require("common.time_ticker")
+            if t and t.AddTimerOnce then
+                t.AddTimerOnce(1.0, function() _G.LobbyCosmeticEnabled = true end)
+                t.AddTimerOnce(3.0, function() _G.LobbyCosmeticEnabled = true end)
+            end
+        end)
+    else
+        _G.LobbyCosmeticEnabled = false
     end
 end
 
@@ -11577,6 +11569,395 @@ pcall(function()
     else
         applyBridge()
     end
+end)
+
+
+
+-- ============================================================
+-- BRAND SKIN IN-MATCH WATCHDOG
+-- ============================================================
+pcall(function()
+    local t = package.loaded["common.time_ticker"] or require("common.time_ticker")
+    if not t then return end
+    local function tick()
+        if _G.MemoryConfig and _G.MemoryConfig.SkinHack then
+            _G.LobbyCosmeticEnabled = true
+            pcall(function()
+                local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
+                if not pc then return end
+                local char = pc.GetPlayerCharacterSafety and pc:GetPlayerCharacterSafety()
+                if not char or not slua.isValid(char) then return end
+                -- lobby actors skip
+                local isLobby = false
+                pcall(function()
+                    if char.IsLobbyActor then isLobby = char:IsLobbyActor() end
+                end)
+                if isLobby then return end
+                if type(bootstrapMatch) == "function" then
+                    pcall(bootstrapMatch, char)
+                end
+                if type(matchApplyOutfit) == "function" then
+                    pcall(matchApplyOutfit, char)
+                end
+                if type(matchApplyWeaponSkin) == "function" then
+                    pcall(matchApplyWeaponSkin, char)
+                elseif type(_G.equip_weapon_avatar) == "function" then
+                    pcall(_G.equip_weapon_avatar, char)
+                end
+            end)
+        end
+        if t.AddTimerOnce then t.AddTimerOnce(2.0, tick) end
+    end
+    if t.AddTimerOnce then t.AddTimerOnce(2.0, tick) end
+end)
+
+
+-- ############################################################################
+-- BRAND FINAL HARD FIX — Egg ESP + Zone Predict + In-Match Skins
+-- ############################################################################
+pcall(function()
+    _G.MemoryConfig = _G.MemoryConfig or {}
+
+    ------------------------------------------------------------------
+    -- 1) SKINS: always-on when SkinHack, force match apply
+    ------------------------------------------------------------------
+    local function BRAND_ForceSkinOn()
+        if _G.MemoryConfig.SkinHack then
+            _G.LobbyCosmeticEnabled = true
+        end
+    end
+
+    -- wrap getDesiredOutfit if present later via polling
+    local function BRAND_TryApplySkinsInMatch()
+        BRAND_ForceSkinOn()
+        if not _G.MemoryConfig.SkinHack then return end
+        local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
+        if not pc or not slua.isValid(pc) then return end
+        local char = nil
+        pcall(function() char = pc:GetPlayerCharacterSafety() end)
+        if not char or not slua.isValid(char) then return end
+        local lobby = false
+        pcall(function() if char.IsLobbyActor then lobby = char:IsLobbyActor() end end)
+        if lobby then return end
+
+        -- pull outfit from cache if MATCH_CONFIG empty
+        pcall(function()
+            if not _G.MATCH_CONFIG then _G.MATCH_CONFIG = {} end
+            local mc = rawget(_G, "MATCH_CONFIG")
+            -- embedded pack uses local MATCH_CONFIG; force via AddOutfit cache
+            local cch = _G.AddOutfitEquippedCache
+            if cch and cch.outfitRes and tonumber(cch.outfitRes) and tonumber(cch.outfitRes) > 0 then
+                -- apply direct
+                local comp = char.CharacterAvatarComp2_BP or char.CharacterAvatarComponent
+                local res = tonumber(cch.outfitRes)
+                if slua.isValid(comp) then
+                    pcall(function() comp:PutOnCustomEquipmentByID(res) end)
+                    pcall(function()
+                        if FItemDefineID then
+                            comp:HandleEquipItem(FItemDefineID(4, res), FAvatarCustomDefault and FAvatarCustomDefault() or nil)
+                        end
+                    end)
+                end
+            end
+            -- clothes list
+            if cch and cch.clothes then
+                local comp = char.CharacterAvatarComp2_BP or char.CharacterAvatarComponent
+                if slua.isValid(comp) then
+                    for resID, on in pairs(cch.clothes) do
+                        if on and tonumber(resID) then
+                            pcall(function() comp:PutOnCustomEquipmentByID(tonumber(resID)) end)
+                        end
+                    end
+                end
+            end
+        end)
+
+        pcall(function() if type(matchApplyOutfit) == "function" then matchApplyOutfit(char) end end)
+        pcall(function() if type(matchApplyWeaponSkin) == "function" then matchApplyWeaponSkin(char) end end)
+        pcall(function() if type(_G.equip_weapon_avatar) == "function" then _G.equip_weapon_avatar(char) end end)
+        pcall(function() if type(bootstrapMatch) == "function" then bootstrapMatch(char) end end)
+
+        -- direct weapon skin from cache
+        pcall(function()
+            local cch = _G.AddOutfitEquippedCache
+            if not cch or not cch.weapons then return end
+            local cur = char.GetCurrentWeapon and char:GetCurrentWeapon()
+            if not slua.isValid(cur) then return end
+            local wid = nil
+            pcall(function()
+                local def = cur:GetItemDefineID()
+                wid = def and (def.TypeSpecificID or def.TypeSpecificId)
+            end)
+            local w = wid and cch.weapons[wid]
+            local skinRes = w and tonumber(w.resID)
+            if skinRes and skinRes > 0 then
+                pcall(function()
+                    if cur.SetWeaponAvatarID then cur:SetWeaponAvatarID(skinRes) end
+                end)
+                pcall(function()
+                    if cur.SetAvatarID then cur:SetAvatarID(skinRes) end
+                end)
+                pcall(function()
+                    local av = cur.WeaponAvatarComponent or cur.AvatarComponent
+                    if av and av.PutOnEquipmentByResID then av:PutOnEquipmentByResID(skinRes) end
+                end)
+            end
+        end)
+    end
+
+    ------------------------------------------------------------------
+    -- 2) ZONE PREDICT: hard refresh loop
+    ------------------------------------------------------------------
+    local function BRAND_GetCircleMgrHard()
+        local mgr = nil
+        pcall(function()
+            if CGameMode and CGameMode.CircleMgr then mgr = CGameMode.CircleMgr end
+        end)
+        if mgr then return mgr end
+        pcall(function()
+            local GS = import("GameplayStatics")
+            local world = slua_GameFrontendHUD and slua_GameFrontendHUD:GetWorld()
+            if not world then return end
+            local gm = GS.GetGameMode(world)
+            if gm and gm.CircleMgr then mgr = gm.CircleMgr return end
+            local cls = import("/Script/ShadowTrackerExtra.CircleMgrComponent")
+            if cls and gm and gm.GetComponentByClass then
+                mgr = gm:GetComponentByClass(cls)
+            end
+        end)
+        return mgr
+    end
+
+    function _G.BRAND_RefreshZones()
+        if not (_G.MemoryConfig and _G.MemoryConfig.ZonePredict) then return false end
+        -- clear old
+        if type(_G.BRAND_ZoneMarks) == "table" then
+            for _, id in pairs(_G.BRAND_ZoneMarks) do
+                pcall(function()
+                    local tools = require("GameLua.Mod.BaseMod.Common.InGameMarkTools")
+                    if tools and tools.HideMapMark then tools.HideMapMark(id) end
+                end)
+            end
+        end
+        _G.BRAND_ZoneMarks = {}
+        local mgr = BRAND_GetCircleMgrHard()
+        if not mgr then return false end
+        local tools = nil
+        pcall(function() tools = require("GameLua.Mod.BaseMod.Common.InGameMarkTools") end)
+        if not tools or not tools.ClientAddMapMark then return false end
+
+        local cur = -1
+        pcall(function() cur = mgr:GetCurrentCircleIndex() or -1 end)
+        local total = 0
+        pcall(function()
+            if mgr.CircleConfigs and mgr.CircleConfigs.Num then total = mgr.CircleConfigs:Num() end
+        end)
+        for phase = cur + 1, math.max(total - 1, cur + 8) do
+            pcall(function()
+                if mgr.PreCalculateCircle then mgr:PreCalculateCircle(phase) end
+                local W = mgr:GetWhiteCircle(phase)
+                if W and tonumber(W.X) and tonumber(W.Y) and tonumber(W.Z) and W.Z > 0 then
+                    local ok, inst = pcall(function()
+                        return tools.ClientAddMapMark(44, FVector(W.X, W.Y, W.Z), 1)
+                    end)
+                    if ok and inst then
+                        _G.BRAND_ZoneMarks[#_G.BRAND_ZoneMarks + 1] = inst
+                    end
+                    -- also try type 43 / 45
+                    pcall(function()
+                        local i2 = tools.ClientAddMapMark(43, FVector(W.X, W.Y, W.Z), 1)
+                        if i2 then _G.BRAND_ZoneMarks[#_G.BRAND_ZoneMarks + 1] = i2 end
+                    end)
+                end
+            end)
+        end
+        return #_G.BRAND_ZoneMarks > 0
+    end
+
+    function _G.SetZonePredict(enabled)
+        _G.MemoryConfig.ZonePredict = enabled and true or false
+        if _G.MemoryConfig.ZonePredict then
+            pcall(_G.BRAND_RefreshZones)
+        else
+            if type(_G.BRAND_ZoneMarks) == "table" then
+                for _, id in pairs(_G.BRAND_ZoneMarks) do
+                    pcall(function()
+                        local tools = require("GameLua.Mod.BaseMod.Common.InGameMarkTools")
+                        if tools and tools.HideMapMark then tools.HideMapMark(id) end
+                    end)
+                end
+            end
+            _G.BRAND_ZoneMarks = {}
+        end
+    end
+
+    ------------------------------------------------------------------
+    -- 3) EGG ESP: wide ID set + hard actor scan + map marks
+    ------------------------------------------------------------------
+    local EGG_IDS = {
+        [2230001]=true,[2230002]=true,[2230003]=true,[2230004]=true,
+        [2230005]=true,[2230006]=true,[2230007]=true,[2230008]=true,
+    }
+    local EGG_NAME = {
+        [2230001]="Lv.1 Lucky Egg",[2230002]="Lv.2 Lucky Egg",
+        [2230003]="Lv.3 Lucky Egg",[2230004]="Lv.4 Lucky Egg",
+    }
+    _G.BRAND_EGG_MARKS = _G.BRAND_EGG_MARKS or {}
+
+    local function clearEggMarks()
+        for _, id in pairs(_G.BRAND_EGG_MARKS) do
+            pcall(function()
+                local tools = require("GameLua.Mod.BaseMod.Common.InGameMarkTools")
+                if tools and tools.HideMapMark then tools.HideMapMark(id) end
+            end)
+        end
+        _G.BRAND_EGG_MARKS = {}
+    end
+
+    local function eggItemId(a)
+        local id = nil
+        pcall(function() id = a.ItemID end)
+        if not id then pcall(function() id = a.ItemId end) end
+        if not id then pcall(function() id = a.PickupItemID end) end
+        if not id then pcall(function() id = a:GetItemID() end) end
+        if not id then pcall(function()
+            local d = a.DefineID or a.ItemDefineID or a.PickUpData
+            if d then id = d.ItemID or d.ItemId or d.TypeSpecificID end
+        end) end
+        return tonumber(id)
+    end
+
+    function _G.LuckyEggLoop()
+        if not (_G.MemoryConfig and (_G.MemoryConfig.LuckyEggESP or _G.MemoryConfig.LuckyEggPickup)) then return end
+        local world = nil
+        pcall(function() world = slua_GameFrontendHUD:GetWorld() end)
+        if not world then pcall(function() world = slua.getWorld() end) end
+        if not world then return end
+        local GS = nil
+        pcall(function() GS = import("GameplayStatics") end)
+        if not GS then return end
+
+        local player, myPos = nil, nil
+        pcall(function()
+            local pc = slua_GameFrontendHUD:GetPlayerController()
+            player = pc and pc:GetPlayerCharacterSafety()
+            if player then myPos = player:K2_GetActorLocation() end
+        end)
+        if not myPos then return end
+
+        clearEggMarks()
+        local tools = nil
+        pcall(function() tools = require("GameLua.Mod.BaseMod.Common.InGameMarkTools") end)
+        local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
+        local hud = nil
+        pcall(function() if pc then hud = pc:GetHUD() end end)
+
+        local classes = {
+            "/Script/ShadowTrackerExtra.PickUpWrapperActor",
+            "/Script/ShadowTrackerExtra.PickUpListWrapperActor",
+            "/Script/ShadowTrackerExtra.InventoryPickupWrapperActor",
+            "PickUpWrapperActor",
+            "BP_PickUpWrapperActor_C",
+        }
+        local found = 0
+        for _, cls in ipairs(classes) do
+            local ok, Class = pcall(import, cls)
+            if ok and Class then
+                local out = {}
+                pcall(function() GS.GetAllActorsOfClass(world, Class, out) end)
+                local n = 0
+                pcall(function() n = (out.Num and out:Num()) or #out or 0 end)
+                for i = 0, math.max(n - 1, 0) do
+                    local a = nil
+                    pcall(function() a = out.Get and out:Get(i) or out[i + 1] end)
+                    if a and slua.isValid(a) then
+                        local id = eggItemId(a)
+                        if id and EGG_IDS[id] then
+                            found = found + 1
+                            local pos = nil
+                            pcall(function() pos = a:K2_GetActorLocation() end)
+                            if pos then
+                                local dist = math.floor(math.sqrt(
+                                    (pos.X-myPos.X)^2+(pos.Y-myPos.Y)^2+(pos.Z-myPos.Z)^2)/100)
+                                local name = EGG_NAME[id] or ("Egg "..tostring(id))
+                                if _G.MemoryConfig.LuckyEggESP then
+                                    if hud and hud.AddDebugText then
+                                        pcall(function()
+                                            hud:AddDebugText(name.." ["..dist.."m]", a, 0.8,
+                                                {X=0,Y=0,Z=50},{X=0,Y=0,Z=50},
+                                                {R=255,G=220,B=50,A=255}, true,false,true,nil,1.0,true)
+                                        end)
+                                    end
+                                    if tools and tools.ClientAddMapMark then
+                                        local okm, mid = pcall(function()
+                                            return tools.ClientAddMapMark(1, pos, 1)
+                                        end)
+                                        if okm and mid then _G.BRAND_EGG_MARKS[#_G.BRAND_EGG_MARKS+1]=mid end
+                                    end
+                                end
+                                if _G.MemoryConfig.LuckyEggPickup and dist <= 12 then
+                                    pcall(function()
+                                        if a.OnPickup then a:OnPickup(player,0)
+                                        elseif a.PickupItem then a:PickupItem(player)
+                                        end
+                                    end)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        _G.LUCKY_EGG_COUNT = _G.LUCKY_EGG_COUNT or {}
+        _G.LUCKY_EGG_COUNT.total = found
+    end
+
+    function _G.StartLuckyEgg()
+        -- always ensure loop via ticker
+        if not (_G.MemoryConfig and (_G.MemoryConfig.LuckyEggESP or _G.MemoryConfig.LuckyEggPickup)) then
+            return false
+        end
+        if _G.__BRAND_EGG_LOOP then return true end
+        _G.__BRAND_EGG_LOOP = true
+        local t = package.loaded["common.time_ticker"] or require("common.time_ticker")
+        local function loop()
+            if _G.MemoryConfig and (_G.MemoryConfig.LuckyEggESP or _G.MemoryConfig.LuckyEggPickup) then
+                pcall(_G.LuckyEggLoop)
+            end
+            if t and t.AddTimerOnce then t.AddTimerOnce(0.5, loop) end
+        end
+        if t and t.AddTimerOnce then t.AddTimerOnce(0.5, loop) end
+        -- also PC timer
+        pcall(function()
+            local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
+            if pc and pc.AddGameTimer then
+                pc:AddGameTimer(0.5, true, function() pcall(_G.LuckyEggLoop) end)
+            end
+        end)
+        print("[BRAND] Egg ESP hard-loop ON")
+        return true
+    end
+
+    ------------------------------------------------------------------
+    -- MASTER TICK: skins + zone + egg keep-alive
+    ------------------------------------------------------------------
+    local t = package.loaded["common.time_ticker"] or require("common.time_ticker")
+    local function master()
+        BRAND_ForceSkinOn()
+        pcall(BRAND_TryApplySkinsInMatch)
+        if _G.MemoryConfig.ZonePredict then pcall(_G.BRAND_RefreshZones) end
+        if _G.MemoryConfig.LuckyEggESP or _G.MemoryConfig.LuckyEggPickup then
+            pcall(_G.StartLuckyEgg)
+            pcall(_G.LuckyEggLoop)
+        end
+        if t and t.AddTimerOnce then t.AddTimerOnce(2.0, master) end
+    end
+    if t and t.AddTimerOnce then
+        t.AddTimerOnce(2.0, master)
+        t.AddTimerOnce(5.0, master)
+        t.AddTimerOnce(10.0, master)
+    end
+    print("[BRAND] FINAL HARD FIX loaded")
 end)
 
 return originalExport
