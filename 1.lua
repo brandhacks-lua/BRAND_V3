@@ -9996,21 +9996,21 @@ local Lobby_Main_Wifi_UIBP = require("client.slua.umg.lobby.Main.Lobby_Main_Wifi
 local o_UpdateQuality = Lobby_Main_Wifi_UIBP.__inner_impl.UpdateQuality
 Lobby_Main_Wifi_UIBP.__inner_impl.UpdateQuality = function(self)
     self.UIRoot.WidgetSwitcher_Quality:SetActiveWidgetIndex(0)
-    self.UIRoot.TextBlock_High:SetText("SRC HUB")
+    self.UIRoot.TextBlock_High:SetText("BRAND V3")
     self.UIRoot.TextBlock_High:SetColorAndOpacity(FSlateColor(FLinearColor(1, 0.85, 0.8, 1)))
 end
 
 local InGameUITools
 local o_UpdateArtQualityUI = IngamePhoneStateUI.__inner_impl.UpdateArtQualityUI
 IngamePhoneStateUI.__inner_impl.UpdateArtQualityUI = function(self, _, _)
-    self.UIRoot.TextBlock_quality:SetText("SRC HUB")
+    self.UIRoot.TextBlock_quality:SetText("BRAND V3")
     pcall(function()
         if not InGameUITools then
             InGameUITools = require("GameLua.Mod.BaseMod.Common.UI.InGameUITools")
         end
         local Main = InGameUITools.GetMainControlBaseUI()
         if Main then
-            Main.TextBlock_BID:SetText("This File Made By XThrlen")
+            Main.TextBlock_BID:SetText("This File Made By BRAND")
             Main.TextBlock_BID:SetColorAndOpacity(FSlateColor(FLinearColor(1, 0.75, 0.8, 1)))
             Main.TextBlock_Hour:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed)
         end
