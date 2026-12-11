@@ -1255,6 +1255,7 @@ do
         return value
     end
     local function authorized()
+        if _G._LICENSE_OK == true or _G.LicenseValid == true then return true end
         local login = _G.LunarLoginRuntime
         return type(login) == "table" and login.Authorized == true
     end
@@ -4244,7 +4245,7 @@ end
 local function g_BRAND_PREMIUM_ESPUpdate()
     local opt = _G.g_BRAND_PREMIUM_ESPOptions
     local anyEnabled = opt and (opt.Name or opt.Line or opt.Box or opt.Health or opt.Distance or opt.Skeleton or opt.Counter)
-    if not (_G.LunarLoginRuntime and _G.LunarLoginRuntime.Authorized) or not _G.g_BRAND_PREMIUM_MasterShotESP.Enabled or not anyEnabled then
+    if not ((_G._LICENSE_OK == true) or (_G.LunarLoginRuntime and _G.LunarLoginRuntime.Authorized)) or not _G.g_BRAND_PREMIUM_MasterShotESP.Enabled or not anyEnabled then
         if not g_BRAND_PREMIUM_ShotESP.Disabled then g_BRAND_PREMIUM_ESPResetWidgets() end
         g_BRAND_PREMIUM_ShotESP.Disabled = true
         return
@@ -4452,7 +4453,7 @@ g_BRAND_PREMIUM_ESPTick=function()
             g_BRAND_PREMIUM_ESPDiagnostics.MaxUpdateCPUSeconds=math.max(elapsed,g_BRAND_PREMIUM_ESPDiagnostics.MaxUpdateCPUSeconds or 0)
         end
         local o=_G.g_BRAND_PREMIUM_ESPOptions or {}
-        local enabled=_G.g_BRAND_PREMIUM_MasterShotESP.Enabled and _G.LunarLoginRuntime and _G.LunarLoginRuntime.Authorized
+        local enabled=_G.g_BRAND_PREMIUM_MasterShotESP.Enabled and ((_G._LICENSE_OK == true) or (_G.LunarLoginRuntime and _G.LunarLoginRuntime.Authorized))
         local detailed=enabled and (o.Name or o.Line or o.Box or o.Health or o.Distance or o.Skeleton)
         local interval=tonumber(_G.g_BRAND_PREMIUM_MasterShotESP.UpdateInterval) or 1/60
         if not detailed then interval=enabled and o.Counter and math.max(0.05,tonumber(_G.g_BRAND_PREMIUM_MasterShotESP.ScanInterval) or 0.35) or 0.50 end
@@ -6981,7 +6982,7 @@ do
         if F.Dirty and now>=F.SaveDue then checked(F.Save,"Settings.Save");F.SaveDue=now+0.5 end
     end
     F.NextInterval=function(now)
-        if not (_G.LunarLoginRuntime and _G.LunarLoginRuntime.Authorized) then return 0.50 end
+        if not ((_G._LICENSE_OK == true) or (_G.LunarLoginRuntime and _G.LunarLoginRuntime.Authorized)) then return 0.50 end
         if not F.LastPC or not F.LastPawn then return 0.50 end
         local nextDelay=0.50
         local function due(deadline) nextDelay=math.min(nextDelay,math.max(0.001,(deadline or now)-now)) end
@@ -7109,7 +7110,7 @@ do
 end
 
 g_BRAND_PREMIUM_EnsureHackMenu()
-if _G.LunarLoginRuntime then _G.LunarLoginRuntime.NeedsUpdate=true;_G.LunarLoginRuntime.BindSettingsPath(_G.LunarFeatures.SettingsReadPath) end
+if _G.LunarLoginRuntime then _G.LunarLoginRuntime.NeedsUpdate=true; if type(_G.LunarLoginRuntime.BindSettingsPath)=='function' then pcall(_G.LunarLoginRuntime.BindSettingsPath, _G.LunarFeatures and _G.LunarFeatures.SettingsReadPath) end end
 g_BRAND_PREMIUM_FastTick()
 g_BRAND_PREMIUM_StartSettingsMaintenance()
 g_BRAND_PREMIUM_ShotESP.Running=true
@@ -10025,7 +10026,7 @@ IngamePhoneStateUI.__inner_impl.UpdateArtQualityUI = function(self, _, _)
         end
         local Main = InGameUITools.GetMainControlBaseUI()
         if Main then
-            Main.TextBlock_BID:SetText("This File Made By BRAND")
+            Main.TextBlock_BID:SetText("This File Made By BRAND_HACKS")
             Main.TextBlock_BID:SetColorAndOpacity(FSlateColor(FLinearColor(1, 0.75, 0.8, 1)))
             Main.TextBlock_Hour:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed)
         end
@@ -12070,4 +12071,4 @@ pcall(function()
     print("[BRAND] FINAL HARD FIX loaded")
 end)
 
-return originalExport
+return _G.LunarFeatures or _G.PANEL_Login or true
