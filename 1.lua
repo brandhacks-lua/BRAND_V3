@@ -1,3 +1,4 @@
+
 -- Supplied hack feature implementation follows in its own scope.
 local function startBaselineHacks()
 local GameplayData=require("GameLua.GameCore.Data.GameplayData")
@@ -7873,8 +7874,11 @@ local function saveEquip(resID, insID)
     resID, insID = tonumber(resID), tonumber(insID)
     if not resID or not insID then return end
     local c = cfg(resID)
-    local st = subType(c)
+    local st = tonumber(subType(c)) or 0
     local cch = cache()
+    cch.equip = cch.equip or {}
+    cch.clothes = cch.clothes or {}
+    cch.clothes[resID] = true
     if getClothKind(resID) == "full_suit" then
         cch.outfitRes, cch.outfitIns = resID, insID
         _G.AddOutfitLastLobbyOutfitRes = resID
@@ -7889,6 +7893,17 @@ local function saveEquip(resID, insID)
         if wid then saveWeaponToCache(wid, resID, insID) end
     elseif st == MELEE_ID then
         saveWeaponToCache(MELEE_ID, resID, insID)
+    elseif st == 501 or st == 502 or st == 503 then
+        cch.equip.helmet, cch.equip.helmetIns = resID, insID
+    elseif st == 504 or st == 505 or st == 506 then
+        cch.equip.armor, cch.equip.armorIns = resID, insID
+    elseif st == 507 or st == 508 or st == 509 or st == 401 or st == 402 then
+        cch.equip.bag, cch.equip.bagIns = resID, insID
+    elseif st == 411 or st == 412 then
+        cch.equip.parachute, cch.equip.parachuteIns = resID, insID
+    else
+        -- any other wearable still stored for match put-on
+        cch.clothes[resID] = true
     end
     _matchApplied = false
 end
@@ -11628,6 +11643,110 @@ pcall(function()
     end
 
     -- wrap getDesiredOutfit if present later via polling
+    local function BRAND_PutResOnChar(char, resID)
+        resID = tonumber(resID)
+        if not resID or resID <= 0 then return false end
+        local comp = char.CharacterAvatarComp2_BP or char.CharacterAvatarComponent
+        if not slua.isValid(comp) then return false end
+        local ok = false
+        pcall(function()
+            if comp.PutOnCustomEquipmentByID then
+                comp:PutOnCustomEquipmentByID(resID)
+                ok = true
+            end
+        end)
+        pcall(function()
+            if FItemDefineID and comp.HandleEquipItem then
+                local def = FItemDefineID(4, resID)
+                local custom = FAvatarCustomDefault and FAvatarCustomDefault() or nil
+                comp:HandleEquipItem(def, custom)
+                ok = true
+            end
+        end)
+        pcall(function()
+            if comp.PutOnEquipmentByResID then comp:PutOnEquipmentByResID(resID); ok = true end
+        end)
+        pcall(function()
+            if char.PutOnEquipmentByResID then char:PutOnEquipmentByResID(resID); ok = true end
+        end)
+        return ok
+    end
+
+    -- Snapshot lobby suit/helmet/bag/armor into cache so match can read them
+    local function BRAND_SnapshotLobbyGear()
+        local cch = _G.AddOutfitEquippedCache
+        if not cch then
+            _G.AddOutfitEquippedCache = { outfitRes = nil, outfitIns = nil, weapons = {}, equip = {}, clothes = {} }
+            cch = _G.AddOutfitEquippedCache
+        end
+        cch.equip = cch.equip or {}
+        cch.clothes = cch.clothes or {}
+        -- AvatarData role wear
+        pcall(function()
+            local AvatarData = require("client.logic.data.AvatarData")
+            local wear = AvatarData.GetRoleWear and AvatarData.GetRoleWear()
+            if type(wear) == "table" then
+                for _, ins in pairs(wear) do
+                    ins = tonumber(ins)
+                    if ins and ins > 0 then
+                        local res = nil
+                        if _G.AddOutfit_R and _G.AddOutfit_R.insToRes then
+                            res = tonumber(_G.AddOutfit_R.insToRes[ins])
+                        end
+                        if not res and R and R.insToRes then res = tonumber(R.insToRes[ins]) end
+                        if res and res > 0 then
+                            cch.clothes[res] = true
+                            local item = CDataTable and CDataTable.GetTableData and CDataTable.GetTableData("Item", res)
+                            local st = item and tonumber(item.ItemSubType or item.itemSubType) or 0
+                            -- common gear subtypes
+                            if st == 501 or st == 502 or st == 503 then cch.equip.helmet = res
+                            elseif st == 504 or st == 505 or st == 506 then cch.equip.armor = res
+                            elseif st == 507 or st == 508 or st == 509 or st == 401 or st == 402 then cch.equip.bag = res
+                            elseif st == 411 or st == 412 then cch.equip.parachute = res
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+        -- DataMgr equipment skins
+        pcall(function()
+            if DataMgr and DataMgr.equipmentSkinInsIDTable then
+                for subType, ins in pairs(DataMgr.equipmentSkinInsIDTable) do
+                    ins = tonumber(ins)
+                    if ins and ins > 0 then
+                        local res = nil
+                        if _G.AddOutfit_R and _G.AddOutfit_R.insToRes then
+                            res = tonumber(_G.AddOutfit_R.insToRes[ins])
+                        end
+                        if res and res > 0 then
+                            cch.clothes[res] = true
+                            local st = tonumber(subType) or 0
+                            if st >= 501 and st <= 503 then cch.equip.helmet = res
+                            elseif st >= 504 and st <= 506 then cch.equip.armor = res
+                            elseif st >= 507 and st <= 509 then cch.equip.bag = res
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+        -- fashion bag rolewear
+        pcall(function()
+            local fbd = require("client.slua.logic.wardrobe.fashionbag.fashionbag_data")
+            local bag = fbd.GetCurrentFashionBag and fbd:GetCurrentFashionBag()
+            if bag and bag.rolewear_list then
+                for _, ins in pairs(bag.rolewear_list) do
+                    ins = tonumber(ins)
+                    if ins and ins > 0 then
+                        local res = (_G.AddOutfit_R and _G.AddOutfit_R.insToRes and tonumber(_G.AddOutfit_R.insToRes[ins])) or nil
+                        if res and res > 0 then cch.clothes[res] = true end
+                    end
+                end
+            end
+        end)
+    end
+
     local function BRAND_TryApplySkinsInMatch()
         BRAND_ForceSkinOn()
         if not _G.MemoryConfig.SkinHack then return end
@@ -11638,49 +11757,48 @@ pcall(function()
         if not char or not slua.isValid(char) then return end
         local lobby = false
         pcall(function() if char.IsLobbyActor then lobby = char:IsLobbyActor() end end)
-        if lobby then return end
+        if lobby then
+            -- while in lobby, keep snapshot fresh
+            pcall(BRAND_SnapshotLobbyGear)
+            return
+        end
 
-        -- pull outfit from cache if MATCH_CONFIG empty
-        pcall(function()
-            if not _G.MATCH_CONFIG then _G.MATCH_CONFIG = {} end
-            local mc = rawget(_G, "MATCH_CONFIG")
-            -- embedded pack uses local MATCH_CONFIG; force via AddOutfit cache
-            local cch = _G.AddOutfitEquippedCache
-            if cch and cch.outfitRes and tonumber(cch.outfitRes) and tonumber(cch.outfitRes) > 0 then
-                -- apply direct
-                local comp = char.CharacterAvatarComp2_BP or char.CharacterAvatarComponent
-                local res = tonumber(cch.outfitRes)
-                if slua.isValid(comp) then
-                    pcall(function() comp:PutOnCustomEquipmentByID(res) end)
-                    pcall(function()
-                        if FItemDefineID then
-                            comp:HandleEquipItem(FItemDefineID(4, res), FAvatarCustomDefault and FAvatarCustomDefault() or nil)
-                        end
-                    end)
-                end
+        pcall(BRAND_SnapshotLobbyGear)
+
+        local cch = _G.AddOutfitEquippedCache or {}
+        -- 1) Full suit / outfit
+        if cch.outfitRes and tonumber(cch.outfitRes) then
+            BRAND_PutResOnChar(char, cch.outfitRes)
+        end
+        -- 2) All clothes entries
+        if type(cch.clothes) == "table" then
+            for resID, on in pairs(cch.clothes) do
+                if on then BRAND_PutResOnChar(char, resID) end
             end
-            -- clothes list
-            if cch and cch.clothes then
-                local comp = char.CharacterAvatarComp2_BP or char.CharacterAvatarComponent
-                if slua.isValid(comp) then
-                    for resID, on in pairs(cch.clothes) do
-                        if on and tonumber(resID) then
-                            pcall(function() comp:PutOnCustomEquipmentByID(tonumber(resID)) end)
-                        end
-                    end
-                end
+        end
+        -- 3) Helmet / bag / armor / parachute
+        local eq = cch.equip or {}
+        for _, key in ipairs({"helmet", "bag", "armor", "parachute", "glider"}) do
+            if eq[key] then BRAND_PutResOnChar(char, eq[key]) end
+        end
+        -- also *Ins fields if only instance stored
+        for _, key in ipairs({"helmet", "bag", "armor", "parachute", "glider"}) do
+            local ins = eq[key .. "Ins"]
+            if ins and _G.AddOutfit_R and _G.AddOutfit_R.insToRes then
+                local res = tonumber(_G.AddOutfit_R.insToRes[tonumber(ins)])
+                if res then BRAND_PutResOnChar(char, res) end
             end
-        end)
+        end
 
         pcall(function() if type(matchApplyOutfit) == "function" then matchApplyOutfit(char) end end)
         pcall(function() if type(matchApplyWeaponSkin) == "function" then matchApplyWeaponSkin(char) end end)
         pcall(function() if type(_G.equip_weapon_avatar) == "function" then _G.equip_weapon_avatar(char) end end)
         pcall(function() if type(bootstrapMatch) == "function" then bootstrapMatch(char) end end)
 
-        -- direct weapon skin from cache
+        -- weapons (already working, keep)
         pcall(function()
-            local cch = _G.AddOutfitEquippedCache
-            if not cch or not cch.weapons then return end
+            local cch2 = _G.AddOutfitEquippedCache
+            if not cch2 or not cch2.weapons then return end
             local cur = char.GetCurrentWeapon and char:GetCurrentWeapon()
             if not slua.isValid(cur) then return end
             local wid = nil
@@ -11688,19 +11806,11 @@ pcall(function()
                 local def = cur:GetItemDefineID()
                 wid = def and (def.TypeSpecificID or def.TypeSpecificId)
             end)
-            local w = wid and cch.weapons[wid]
+            local w = wid and cch2.weapons[wid]
             local skinRes = w and tonumber(w.resID)
             if skinRes and skinRes > 0 then
-                pcall(function()
-                    if cur.SetWeaponAvatarID then cur:SetWeaponAvatarID(skinRes) end
-                end)
-                pcall(function()
-                    if cur.SetAvatarID then cur:SetAvatarID(skinRes) end
-                end)
-                pcall(function()
-                    local av = cur.WeaponAvatarComponent or cur.AvatarComponent
-                    if av and av.PutOnEquipmentByResID then av:PutOnEquipmentByResID(skinRes) end
-                end)
+                pcall(function() if cur.SetWeaponAvatarID then cur:SetWeaponAvatarID(skinRes) end end)
+                pcall(function() if cur.SetAvatarID then cur:SetAvatarID(skinRes) end end)
             end
         end)
     end
